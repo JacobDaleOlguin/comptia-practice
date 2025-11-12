@@ -115,6 +115,7 @@ export default function App() {
   const [quiz, setQuiz] = useState(/** @type {QA[]} */([]));
   const [answers, setAnswers] = useState(/** @type {(number|null)[]} */ ([]));
   const [flags, setFlags] = useState(/** @type {boolean[]} */ ([]));
+  const [givenUp, setGivenUp] = useState(/** @type {boolean[]} */ ([]));
   const [idx, setIdx] = useState(0);
   const [deadline, setDeadline] = useState(/** @type {number|null} */(null)); // epoch ms
   const [now, setNow] = useState(Date.now());
@@ -164,6 +165,7 @@ export default function App() {
           setQuiz(s.quiz || []);
           setAnswers(s.answers || []);
           setFlags(s.flags || []);
+          setGivenUp(s.givenUp || []);
           setIdx(s.idx || 0);
           setDeadline(s.deadline || null);
         }
@@ -174,11 +176,12 @@ export default function App() {
 
   // Save session snapshot per exam
   useEffect(() => {
-    const payload = { view, exam, aplusTrack, count, timed, minutes, quiz, answers, flags, idx, deadline };
+    const payload = { view, exam, aplusTrack, count, timed, minutes, quiz, answers, flags, givenUp, idx, deadline };
     try {
       localStorage.setItem(SAVE_KEY[exam], JSON.stringify(payload));
     } catch { /* ignore */ }
-  }, [view, exam, aplusTrack, count, timed, minutes, quiz, answers, flags, idx, deadline]);
+  }, [view, exam, aplusTrack, count, timed, minutes, quiz, answers, flags, givenUp, idx, deadline]);
+
 
   // Filtered bank (A+ can filter by Core 1/Core 2/Both)
   const filteredBank = useMemo(() => {
@@ -208,6 +211,7 @@ export default function App() {
     setQuiz(randomized);
     setAnswers(new Array(randomized.length).fill(null));
     setFlags(new Array(randomized.length).fill(false));
+    setGivenUp(new Array(randomized.length).fill(false));
     setIdx(0);
     setDeadline(timed ? Date.now() + minutes * 60000 : null);
     setView("quiz");
@@ -219,9 +223,15 @@ export default function App() {
     setQuiz([]);
     setAnswers([]);
     setFlags([]);
+    setGivenUp([]);
     setIdx(0);
     setDeadline(null);
     window.scrollTo({ top: 0 });
+  }
+
+  function handleGiveUp() {
+    setGivenUp((g) => g.map((v, i) => (i === idx ? true : v)));
+    // Lock this question: do not set an answer — it will be treated as incorrect
   }
 
   function handleMark() {
@@ -360,8 +370,9 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-slate-50 to-slate-100 dark:from-slate-950 dark:to-slate-900 text-slate-900 dark:text-slate-100 selection:bg-indigo-200/60 selection:text-slate-900">
-      <header className="sticky top-0 z-10 border-b border-slate-200/70 dark:border-slate-800/80 backdrop-blur">
+    <div className="min-h-screen bg-gradient-to-b from-slate-50 to-slate-100 dark:from-slate-950 dark:to-slate-900 text-slate-900 dark:text-slate-100 selection:bg-indigo-200/60 selection:text-slate-900 select-none">
+  {/* Make header non-sticky on small screens to avoid covering content while scrolling on mobile. */}
+  <header className="md:sticky top-0 z-10 border-b border-slate-200/70 dark:border-slate-800/80 backdrop-blur">
         <div className="bg-white/60 dark:bg-slate-900/50">
           <div className="max-w-5xl mx-auto px-4 py-3 flex items-center justify-between">
             <div className="flex items-center gap-3">
@@ -528,15 +539,18 @@ export default function App() {
 
         {view === "quiz" && quiz.length > 0 && (
           <section className="grid gap-4">
-            <ProgressBar current={idx + 1} total={quiz.length} flags={flags} answers={answers} onJump={(i)=>setIdx(i)} />
+            <ProgressBar current={idx + 1} total={quiz.length} flags={flags} answers={answers} givenUp={givenUp} onJump={(i)=>setIdx(i)} />
             <QuestionCard
               q={quiz[idx]}
               index={idx}
               total={quiz.length}
               selected={answers[idx]}
               flagged={flags[idx]}
+              givenUp={givenUp[idx]}
+              bank={bank}
               onAnswer={handleAnswer}
               onFlag={handleMark}
+              onGiveUp={handleGiveUp}
               onPrev={() => goto(-1)}
               onNext={() => goto(1)}
             />
@@ -555,7 +569,7 @@ export default function App() {
 
         {view === "review" && (
           <section className="grid gap-4">
-            <ProgressBar current={idx + 1} total={quiz.length} flags={flags} answers={answers} onJump={(i)=>setIdx(i)} />
+            <ProgressBar current={idx + 1} total={quiz.length} flags={flags} answers={answers} givenUp={givenUp} onJump={(i)=>setIdx(i)} />
             <div className="card grid gap-4">
               <h2 className="text-lg font-semibold">Quick Review</h2>
               <div className="grid gap-3 max-h-[60vh] overflow-auto pr-1">
@@ -620,7 +634,7 @@ function ThemeToggle({ theme, setTheme }) {
   );
 }
 
-function ProgressBar({ current, total, flags, answers, onJump }) {
+function ProgressBar({ current, total, flags, answers, givenUp, onJump }) {
   const answeredCount = answers.filter(a=>a!=null).length;
   const pct = total ? Math.round((answeredCount/total)*100) : 0;
   return (
@@ -641,6 +655,7 @@ function ProgressBar({ current, total, flags, answers, onJump }) {
         {Array.from({ length: total }).map((_, i) => {
           const answered = answers[i] != null;
           const flagged = flags[i];
+          const gaveUp = givenUp?.[i];
           return (
             <button
               key={i}
@@ -648,7 +663,10 @@ function ProgressBar({ current, total, flags, answers, onJump }) {
               className={classNames(
                 "h-3.5 w-3.5 rounded-full transition ring-offset-1 ring-offset-transparent",
                 i === current - 1 ? "ring-2 ring-indigo-500" : "",
-                flagged
+                // Priority: givenUp (red) > flagged (amber) > answered (green) > unanswered (slate)
+                gaveUp
+                  ? "bg-rose-500 dark:bg-rose-600"
+                  : flagged
                   ? "bg-amber-400 dark:bg-amber-500"
                   : answered
                   ? "bg-emerald-500"
@@ -663,7 +681,7 @@ function ProgressBar({ current, total, flags, answers, onJump }) {
   );
 }
 
-function QuestionCard({ q, index, total, selected, flagged, onAnswer, onFlag, onPrev, onNext }) {
+function QuestionCard({ q, index, total, selected, flagged, givenUp, bank, onAnswer, onFlag, onGiveUp, onPrev, onNext }) {
   return (
     <div className="card grid gap-4">
       <div className="flex items-start justify-between gap-4">
@@ -689,19 +707,38 @@ function QuestionCard({ q, index, total, selected, flagged, onAnswer, onFlag, on
           <label
             key={i}
             className={classNames(
-              "flex items-start gap-3 p-3 border rounded-xl cursor-pointer transition hover:translate-y-[-1px]",
+              "flex items-center gap-3 p-3 border rounded-xl cursor-pointer transform transition hover:-translate-y-1 hover:shadow-lg transition-colors select-none",
+              "hover:border-indigo-300 dark:hover:border-indigo-600",
               "bg-white/70 dark:bg-slate-900/60 backdrop-blur",
               "border-slate-200 dark:border-slate-700",
-              selected===i && "border-indigo-500 bg-indigo-50/70 dark:bg-indigo-500/10 shadow-sm"
+              selected===i && "border-indigo-500 bg-indigo-50/70 dark:bg-indigo-500/10 shadow-sm",
+              givenUp && "opacity-60 cursor-not-allowed",
+              "focus-within:ring-2 focus-within:ring-indigo-300 dark:focus-within:ring-indigo-600"
             )}
+            onMouseDown={(e) => e.preventDefault()} 
           >
+            {/* visually-hidden native radio for accessibility */}
             <input
               type="radio"
               name={`q-${q.id}`}
-              className="mt-1"
+              className="sr-only outline-none appearance-none caret-transparent"
               checked={selected === i}
-              onChange={() => onAnswer(i)}
+              onChange={() => !givenUp && onAnswer(i)}
+              disabled={givenUp}
             />
+
+            {/* custom radio */}
+            <span className={classNames(
+              "flex-none w-5 h-5 rounded-full border flex items-center justify-center relative",
+              selected===i ? "border-indigo-600" : "border-slate-300 dark:border-slate-600",
+              "bg-white/80 dark:bg-slate-900/70 transition-colors"
+            )} aria-hidden>
+              <span className={classNames(
+                "rounded-full bg-indigo-600 dark:bg-indigo-400 absolute transition-transform duration-150 ease-out transform",
+                selected===i ? "w-2.5 h-2.5 scale-100" : "w-2.5 h-2.5 scale-0"
+              )} />
+            </span>
+
             <span className="select-none">
               <span className="text-slate-400 dark:text-slate-500 mr-2">[{i+1}]</span>{c}
             </span>
@@ -709,9 +746,29 @@ function QuestionCard({ q, index, total, selected, flagged, onAnswer, onFlag, on
         ))}
       </div>
 
+      {/* Reveal correct answer and explanation when user gives up */}
+      {givenUp && (
+        (() => {
+          const orig = bank.find((b) => b.id === q.id);
+          const correctText = orig ? orig.choices[orig.answer] : "(unknown)";
+          const explanation = orig ? orig.explanation : "";
+          return (
+            <div className="p-3 rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-900/20 dark:border-rose-800 text-sm">
+              <div className="font-medium text-rose-700 dark:text-rose-200">Correct answer: {correctText}</div>
+              <div className="mt-1 text-slate-700 dark:text-slate-300">{explanation}</div>
+            </div>
+          );
+        })()
+      )}
+
       <div className="flex items-center justify-between">
-        <button onClick={onPrev} disabled={index===0} className="btn disabled:opacity-50">Prev (P)</button>
-        <button onClick={onNext} disabled={index===total-1} className="btn disabled:opacity-50">Next (N)</button>
+        <div className="flex items-center gap-2">
+          <button onClick={onPrev} disabled={index===0} className="btn disabled:opacity-50">Prev (P)</button>
+          <button onClick={onNext} disabled={index===total-1} className="btn disabled:opacity-50">Next (N)</button>
+        </div>
+        <div className="flex items-center gap-2">
+          <button onClick={onGiveUp} disabled={givenUp} className="btn btn-rose" title="Give up on this question (will show correct answer)">Get Answer</button>
+        </div>
       </div>
     </div>
   );
